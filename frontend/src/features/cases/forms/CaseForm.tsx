@@ -33,12 +33,17 @@ export default function CaseForm({
   const availableLawyers = users?.length
     ? users.filter((u) => u.active || u.id === item?.responsible_id)
     : [actor];
-  const quotaLocked = (quota: InstallmentInput) =>
-    item?.installments?.some(
-      (original) =>
-        original.id === quota.id &&
-        (cents(original.paid) > 0n || !!original.uncollectible_reason),
-    ) ?? false;
+  const quotaOriginal = (quota: InstallmentInput) =>
+    item?.installments?.find((original) => original.id === quota.id);
+  const quotaLocked = (quota: InstallmentInput) => {
+    const original = quotaOriginal(quota);
+    return (
+      !!original &&
+      (cents(original.paid) > 0n || !!original.uncollectible_reason)
+    );
+  };
+  const dueDateLocked = (quota: InstallmentInput) =>
+    !!quotaOriginal(quota)?.uncollectible_reason;
   const [fee, setFee] = useState(item?.fee || "");
   const [clientRows, setClientRows] = useState<string[]>(
     item?.clients?.length
@@ -302,14 +307,7 @@ export default function CaseForm({
           <p className="muted self-center">
             Total de cuotas: {money(Number(planTotal) / 100)}
           </p>
-          {item && (
-            <p className="full notice">
-              Solo las cuotas que recibieron abonos están bloqueadas. Puedes
-              modificar las demás y ajustar los honorarios al nuevo total.
-              Cambiar el evento o pasar a fecha desvincula la actuación
-              anterior.
-            </p>
-          )}
+          
           <div className="full">
             {plan.map((quota, index) => (
               <div
@@ -378,7 +376,7 @@ export default function CaseForm({
                       type="date"
                       required
                       value={quota.due_date || ""}
-                      readOnly={quotaLocked(quota)}
+                      readOnly={dueDateLocked(quota)}
                       onChange={(event) =>
                         changeQuota(index, { due_date: event.target.value })
                       }

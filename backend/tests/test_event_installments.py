@@ -69,7 +69,7 @@ def test_case_can_add_date_and_event_charges_after_partial_payment(setup):
     assert final["balance"] == "200.00"
 
 
-@pytest.mark.parametrize("change", ["remove", "reorder", "amount", "event", "date", "duplicate", "foreign", "total"])
+@pytest.mark.parametrize("change", ["remove", "reorder", "amount", "event", "duplicate", "foreign", "total"])
 def test_extension_rejects_changes_to_protected_plan_without_writes(setup, change):
     client, headers, _, _ = setup
     case = event_case(setup)
@@ -89,8 +89,6 @@ def test_extension_rejects_changes_to_protected_plan_without_writes(setup, chang
         plan[0]["amount"], plan[1]["amount"] = "400.00", "600.00"
     elif change == "event":
         plan[0].update(event_name="Otro hito", due_date=None)
-    elif change == "date":
-        plan[0]["due_date"] = "2026-10-16"
     elif change == "duplicate":
         plan[2]["id"] = plan[0]["id"]
     elif change == "foreign":
@@ -100,6 +98,43 @@ def test_extension_rejects_changes_to_protected_plan_without_writes(setup, chang
         fee = "1400.00"
     assert client.put(path, headers=headers[0], json={"fee": fee, "installments": plan}).status_code == 422
     assert client.get(path, headers=headers[0]).json() == before
+
+
+def test_paid_fixed_installment_can_correct_due_date(setup):
+    client, headers, _, engine = setup
+    case = create(setup, installments=[
+        {"amount": "500.00", "due_date": "2026-10-10"},
+        {"amount": "500.00", "due_date": "2026-11-10"},
+    ])
+    assert abono(client, headers[0], case, "250.00").status_code == 201
+    assert client.get("/alerts", headers=headers[0]).status_code == 200
+    path = f"/cases/{case['id']}"
+    before = client.get(path, headers=headers[0]).json()
+    plan = [{"id": x["id"], "amount": x["amount"], "due_date": x["due_date"],
+        "event_name": x["event_name"]} for x in before["installments"]]
+    plan[0]["due_date"] = "2026-10-25"
+    response = client.put(path, headers=headers[0], json={"fee": "1000.00", "installments": plan})
+    assert response.status_code == 200, response.text
+    updated = response.json()
+    quota = updated["installments"][0]
+    assert quota["due_date"] == "2026-10-25"
+    assert quota["amount"] == "500.00" and quota["paid"] == "250.00" and quota["balance"] == "250.00"
+    assert updated["payments"] == before["payments"]
+    upcoming = client.get("/dashboard", headers=headers[0]).json()["upcoming_payments"]
+    assert next(x for x in upcoming if x["id"] == quota["id"])["due_date"] == "2026-10-25"
+    with Session(engine) as db:
+        notices = list(db.scalars(select(m.Notice).where(
+            m.Notice.source_key.startswith(f"payment:{quota['id']}:2026-10-10:")
+        )))
+        assert all(n.status == "cancelado" for n in notices)
+        audits = list(db.scalars(select(m.Audit).where(
+            m.Audit.resource == "lexio_installments",
+            m.Audit.resource_id == quota["id"],
+            m.Audit.action == "Corregir vencimiento de cuota",
+        )))
+        assert len(audits) == 1
+        assert json.loads(audits[0].changes)["before"]["due_date"] == "2026-10-10"
+        assert json.loads(audits[0].changes)["after"]["due_date"] == "2026-10-25"
 
 
 def test_linked_event_without_payments_can_extend_plan(setup):

@@ -357,8 +357,8 @@ def update_case(key: int, data: s.CaseUpdate, db: Db, user: Actor) -> dict[str, 
                         (old.amount, old.due_date, old.event_name) != (new.amount, new.due_date, new.event_name)):
                     raise HTTPException(422, "Reactiva la cobranza antes de modificar o retirar una cuota incobrable")
                 if d.paid(db, user, old.id) > d.ZERO and (new is None or
-                        (old.amount, old.due_date, old.event_name) != (new.amount, new.due_date, new.event_name)):
-                    raise HTTPException(422, "No puedes modificar ni retirar una cuota que ya recibió un abono")
+                        (old.amount, old.event_name) != (new.amount, new.event_name)):
+                    raise HTTPException(422, "No puedes modificar el importe, la modalidad ni retirar una cuota que ya recibió un abono")
             for old in current:
                 new = submitted.get(old.id)
                 if new is not None and (old.amount, old.due_date, old.event_name) == (new.amount, new.due_date, new.event_name):
@@ -386,7 +386,8 @@ def update_case(key: int, data: s.CaseUpdate, db: Db, user: Actor) -> dict[str, 
                     old.amount, old.due_date, old.event_name = new.amount, new.due_date, new.event_name
                     if changed_event:
                         old.activated_at = None
-                    d.audit(db, user, old, "Modificar cuota sin abonos", previous)
+                    action = "Corregir vencimiento de cuota" if d.paid(db, user, old.id) > d.ZERO else "Modificar cuota sin abonos"
+                    d.audit(db, user, old, action, previous)
             number = max((x.number for x in current), default=0)
             for item in plan:
                 if item.id is not None:
