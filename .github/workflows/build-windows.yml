@@ -36,6 +36,17 @@ jobs:
         working-directory: frontend
         run: pnpm install --frozen-lockfile
 
+      - name: Bump patch version with run number
+        shell: pwsh
+        run: |
+          $path = "frontend/src-tauri/tauri.conf.json"
+          $conf = Get-Content $path -Raw | ConvertFrom-Json
+          $parts = $conf.version -split '\.'
+          $conf.version = "$($parts[0]).$($parts[1]).${{ github.run_number }}"
+          $json = $conf | ConvertTo-Json -Depth 10
+          [System.IO.File]::WriteAllText((Resolve-Path $path), "$json`n")
+          Write-Host "Building version: $($conf.version)"
+
       - name: Build Tauri NSIS (.exe)
         working-directory: frontend
         env:
